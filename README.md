@@ -102,6 +102,8 @@ In scikit-learn Isolation Forest, a prediction of `-1` denotes an outlier and `1
 
 The serving pipeline reconstructs training-time features, including one-hot encoded inputs and their order, to reduce training/serving skew.
 
+If a valid payment code is absent from the training data, its payment indicators are all zero during both evaluation and API inference.
+
 ## Multilingual document retrieval
 
 ### Knowledge sources

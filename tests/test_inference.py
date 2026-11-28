@@ -2,6 +2,7 @@ from unittest.mock import Mock
 from sklearn.ensemble import IsolationForest
 import pandas as pd
 from src.fareaudit import inference
+from src.fareaudit.features import encode_features
 from src.fareaudit.schemas import TripInput
 import pytest
 
@@ -14,18 +15,6 @@ VALID_TRIP ={
     "pickup_hour" : 14,
     "payment_type" : 1
 }
-
-FEATURE_COLUMNS = [
-    "trip_distance",
-    "fare_amount",
-    "tip_amount",
-    "total_amount",
-    "pickup_hour",
-    "payment_type_1",
-    "payment_type_2",
-    "payment_type_3",
-    "payment_type_4",
-]
 
 def test_predict_trip_anomaly(monkeypatch):
     trip = TripInput(**VALID_TRIP)
@@ -56,9 +45,16 @@ def test_predict_trip_anomaly(monkeypatch):
     fake_model.predict.assert_called_once_with(fake_X)
     fake_model.decision_function.assert_called_once_with(fake_X)
 
-#elle sert plutot a rien vu que ca va etre decaler par pydantic avant que ca arrive a notre methode
-def test_prepare_trip_features():
-    data = {**VALID_TRIP , "payment_type" : 7}
+@pytest.mark.parametrize(("payment_type", "expected_indicators"), [(1, [1, 0]), (6, [0, 0])])
+def test_prepare_trip_features_matches_evaluation(payment_type, expected_indicators):
+    known_trip = TripInput(**VALID_TRIP)
+    other_known_trip = known_trip.model_copy(update={"payment_type": 2})
+    trip = TripInput(**{**VALID_TRIP, "payment_type": payment_type})
+    train = pd.DataFrame([known_trip.model_dump(), other_known_trip.model_dump()])
+    test = pd.DataFrame([trip.model_dump()])
 
-    with pytest.raises(ValueError):
-        inference.prepare_trip_features(TripInput(**data) , feature_columns)
+    train_features, test_features = encode_features(train, test)
+    actual = inference.prepare_trip_features(trip, train_features.columns.tolist())
+
+    pd.testing.assert_frame_equal(actual, test_features)
+    assert actual.loc[0, ["payment_type_1", "payment_type_2"]].tolist() == expected_indicators

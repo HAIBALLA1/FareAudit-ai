@@ -44,26 +44,23 @@ def chronological_split(df, test_size=TEST_SIZE):
     return train_df, test_df
 
 
-def encode_features(train_df, test_df):
-
-    # Features d'entraînement
-    X_train = pd.get_dummies(
-        train_df[MODEL_FEATURES],
+def encode_trip_features(trips: pd.DataFrame) -> pd.DataFrame:
+    return pd.get_dummies(
+        trips[MODEL_FEATURES],
         columns=["payment_type"],
         dtype=int
     )
 
-    # Features de test
-    X_test = pd.get_dummies(
-        test_df[MODEL_FEATURES],
-        columns=["payment_type"],
-        dtype=int
-    )
 
-    # Garantir les mêmes colonnes
-    X_test = X_test.reindex(
-        columns=X_train.columns,
+def align_trip_features(trips: pd.DataFrame, feature_columns) -> pd.DataFrame:
+    """Aligne les colonnes et encode un paiement inédit avec des zéros."""
+    return encode_trip_features(trips).reindex(
+        columns=feature_columns,
         fill_value=0
     )
 
+
+def encode_features(train_df, test_df):
+    X_train = encode_trip_features(train_df)
+    X_test = align_trip_features(test_df, X_train.columns)
     return X_train, X_test

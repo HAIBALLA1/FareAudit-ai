@@ -5,6 +5,7 @@ import joblib
 import pandas as pd
 
 from .config import MODEL_PATH
+from .features import align_trip_features
 from .schemas import TripInput
 
 
@@ -26,25 +27,7 @@ def prepare_trip_features(
 ) -> pd.DataFrame:
     """Transforme une course dans le format attendu par le modèle."""
 
-    trip_data = trip.model_dump()
-
-    payment_type = trip_data.pop("payment_type")
-    payment_column = f"payment_type_{payment_type}"
-
-    if payment_column not in feature_columns:
-        raise ValueError(
-            f"Type de paiement non reconnu par le modèle : "
-            f"{payment_type}"
-        )
-
-    X = pd.DataFrame([trip_data])
-
-    X[payment_column] = 1
-
-    return X.reindex(
-        columns=feature_columns,
-        fill_value=0,
-    )
+    return align_trip_features(pd.DataFrame([trip.model_dump()]), feature_columns)
 
 
 def predict_trip(trip: TripInput) -> dict:
