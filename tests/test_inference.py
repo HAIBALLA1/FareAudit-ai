@@ -45,8 +45,9 @@ def test_predict_trip_anomaly(monkeypatch):
     fake_model.predict.assert_called_once_with(fake_X)
     fake_model.decision_function.assert_called_once_with(fake_X)
 
-@pytest.mark.parametrize(("payment_type", "expected_indicators"), [(1, [1, 0]), (6, [0, 0])])
-def test_prepare_trip_features_matches_evaluation(payment_type, expected_indicators):
+
+@pytest.mark.parametrize("payment_type", range(7))
+def test_prepare_trip_features_matches_evaluation(payment_type):
     known_trip = TripInput(**VALID_TRIP)
     other_known_trip = known_trip.model_copy(update={"payment_type": 2})
     trip = TripInput(**{**VALID_TRIP, "payment_type": payment_type})
@@ -54,7 +55,33 @@ def test_prepare_trip_features_matches_evaluation(payment_type, expected_indicat
     test = pd.DataFrame([trip.model_dump()])
 
     train_features, test_features = encode_features(train, test)
-    actual = inference.prepare_trip_features(trip, train_features.columns.tolist())
+    feature_columns = train_features.columns.tolist()
+    payment_columns = [f"payment_type_{code}" for code in range(7)]
+    actual_payment_columns = [
+        column for column in feature_columns if column.startswith("payment_type_")
+    ]
+    assert actual_payment_columns == payment_columns
+    assert train_features["payment_type_6"].tolist() == [0, 0]
 
+    actual = inference.prepare_trip_features(trip, feature_columns)
+    expected_indicators = [int(code == payment_type) for code in range(7)]
     pd.testing.assert_frame_equal(actual, test_features)
-    assert actual.loc[0, ["payment_type_1", "payment_type_2"]].tolist() == expected_indicators
+    assert actual.loc[0, payment_columns].tolist() == expected_indicators
+
+
+def test_prepare_trip_features_supports_an_existing_model_without_payment_type_6():
+    trip = TripInput(**{**VALID_TRIP, "payment_type": 6})
+    payment_columns = [f"payment_type_{code}" for code in range(5)]
+    feature_columns = [
+        "trip_distance",
+        "fare_amount",
+        "tip_amount",
+        "total_amount",
+        "pickup_hour",
+        *payment_columns,
+    ]
+
+    actual = inference.prepare_trip_features(trip, feature_columns)
+
+    assert actual.columns.tolist() == feature_columns
+    assert actual.loc[0, payment_columns].tolist() == [0] * len(payment_columns)

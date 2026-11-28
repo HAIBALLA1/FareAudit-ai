@@ -1,5 +1,5 @@
 import pandas as pd
-from .config import MODEL_FEATURES, TEST_SIZE
+from .config import MODEL_FEATURES, TEST_SIZE ,PAYMENT_LABELS
 
 def chronological_split(df, test_size=TEST_SIZE):
     # Trier les trajets par date
@@ -45,12 +45,17 @@ def chronological_split(df, test_size=TEST_SIZE):
 
 
 def encode_trip_features(trips: pd.DataFrame) -> pd.DataFrame:
-    return pd.get_dummies(
-        trips[MODEL_FEATURES],
-        columns=["payment_type"],
-        dtype=int
+    features = trips[MODEL_FEATURES].copy()
+    features["payment_type"] = pd.Categorical(
+        features["payment_type"],
+        categories=list(PAYMENT_LABELS),
     )
 
+    return pd.get_dummies(
+        features,
+        columns=["payment_type"],
+        dtype=int,
+    )
 
 def align_trip_features(trips: pd.DataFrame, feature_columns) -> pd.DataFrame:
     """Aligne les colonnes et encode un paiement inédit avec des zéros."""
