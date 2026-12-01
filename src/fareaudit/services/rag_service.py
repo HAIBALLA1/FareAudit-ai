@@ -1,18 +1,24 @@
-from ..retriever import retriever
+"""Shared document lookup for both API surfaces."""
 
-def get_retriever(query):
+from threading import Lock
 
-    documents=[]
-    r=retriever()
+from langchain_core.documents import Document
 
-    results= r.invoke(query)
+from ..retriever import RetrievalSettings, retriever
 
-    for doc in results:
-        document={
-            "content": doc.page_content,
-            "source": doc.metadata.get("source")
-        }
-        documents.append(document)
+# The cached embedding model is shared across requests. Bound concurrent CPU
+# encoding and synchronize cold initialization of the Chroma store.
+_retrieval_lock = Lock()
 
 
-    return documents
+def get_documents(query: str, settings: RetrievalSettings | None = None) -> list[Document]:
+    with _retrieval_lock:
+        return retriever(settings).invoke(query)
+
+
+def get_retriever(query: str) -> list[dict[str, str | None]]:
+    """Return the metadata shape of the historical retrieval endpoint."""
+    return [
+        {"content": doc.page_content, "source": doc.metadata.get("source")}
+        for doc in get_documents(query)
+    ]

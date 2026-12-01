@@ -1,28 +1,43 @@
 # FareAudit AI
 
-FareAudit AI helps prioritize New York City Yellow Taxi trips for manual review. A FastAPI service scores trips with Isolation Forest and retrieves relevant excerpts from NYC Taxi & Limousine Commission (TLC) documentation for questions in English or French.
+FareAudit AI helps human reviewers investigate New York City Yellow Taxi trip
+records. Ask a question in English or French, optionally attach a trip, and
+receive a structured investigation with model results, screening flags and
+traceable documentary findings. A statistical outlier or screening flag
+warrants review and cannot establish fraud.
 
-On a chronological holdout of **20,000 trips**, the model flagged **358 trips**, including **207** outside the project's three screening rules. The retrieval benchmark is reported separately. [Anomaly detection results](#anomaly-detection-results) · [Retrieval results](#retrieval-results)
+The historical Isolation Forest experiment flagged **358 of 20,000 trips**,
+including **207** outside the project's three screening rules. The historical
+MMR retrieval experiment reached **91.67% Hit@3** at the API configuration.
+Agent quality and cost are measured separately. See [evaluation](#evaluation)
+and the [historical results](#anomaly-detection-results).
 
-## Quickstart
+## Run locally
 
-Use Python 3.11, a shell, and `curl`. The first retrieval run needs network access to download the embedding model unless it is already cached.
-
-### 1. Install dependencies
+Use Python 3.11. The first retrieval call needs the multilingual MiniLM weights
+from Hugging Face or an existing local cache.
 
 ```bash
 git clone https://github.com/HAIBALLA1/farebreak-ai.git FareAudit-ai
 cd FareAudit-ai
 python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt langchain-community pypdf sentence-transformers
+# Linux CPU installation, also used in Docker and CI.
+python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.15.0'
+python -m pip install -r requirements-dev.txt
+cp .env.example .env
 ```
 
-The install command includes the three dependencies that the document loader and embedding pipeline require in addition to `requirements.txt`.
+Set `OPENAI_API_KEY` in the ignored `.env` file for the agent. The default is
+`LLM_PROVIDER=openai` and `LLM_MODEL=gpt-4o-mini`. Choose a model supporting tool
+calling and native strict JSON-schema output. The scoring and retrieval API
+routes work without an OpenAI key. See [runtime configuration](docs/LLMOPS.md).
 
-### 2. Train and generate the evaluation reports
+### Provision the model and index
 
-Download the January 2025 Yellow Taxi dataset from the [NYC TLC trip record data page](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page), or use the direct download below.
+Download the January 2025 Yellow Taxi Parquet from [NYC TLC](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
+Train locally or supply the trusted `models/isolation_forest.joblib` artifact
+from the same pipeline and scikit-learn version.
 
 ```bash
 mkdir -p data/raw
@@ -30,57 +45,100 @@ curl --fail --location \
   --output data/raw/yellow_tripdata_2025-01.parquet \
   https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2025-01.parquet
 python -m scripts.train_model
+uvicorn main:app --host 127.0.0.1 --port 8000 --log-level info
 ```
 
-The command saves the trained model and feature metadata to `models/isolation_forest.joblib`. It also writes `metrics.json` and `cases_to_review.csv` in `data/processed/evaluation/`. Rerunning training replaces those files.
+The repository includes a Chroma snapshot. Run `python -m scripts.index_knowledge`
+before serving a changed or missing index. This rebuilds the collection from
+`knowledge/`. Training writes the model, `metrics.json` and `cases_to_review.csv`.
+Rebuilding or retraining replaces the corresponding local outputs.
 
-### 3. Index the documents and start the API
+### Use the API
+
+[Swagger UI](http://127.0.0.1:8000/docs) exposes the request and response models.
 
 ```bash
-python -m scripts.index_knowledge
-uvicorn main:app --host 127.0.0.1 --port 8000
+curl -sS http://127.0.0.1:8000/agent/investigate \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "question": "Évalue cette course avec le modèle et les règles du projet. Que mesure trip_distance selon le dictionnaire TLC ?",
+    "transaction": {
+      "trip_distance": 27.6, "fare_amount": 155.6, "tip_amount": 39.53,
+      "total_amount": 199.38, "pickup_hour": 6, "payment_type": 1
+    }
+  }'
+
+curl -sS http://127.0.0.1:8000/agent/investigate \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"Score this trip with Isolation Forest.","transaction":{"total_amount":18}}'
 ```
 
-Indexing rebuilds the existing FareAudit collection under `chroma_db/`. Run it before starting the API and repeat it after changing the corpus, chunking settings, or embedding model.
+These requests illustrate a combined investigation and a request that needs
+additional fields. The supplied trip is a historical model-only outlier.
+The commands are examples for a configured agent.
 
-### 4. Try a trip from the evaluation
-
-Submit a trip flagged by the model alone in the recorded run. Ask what the distance field measures to bring the relevant documentation into the review.
-
-```bash
-curl --fail --silent --show-error http://127.0.0.1:8000/predictions/ \
-  -H 'Content-Type: application/json' \
-  -d '{"trip_distance":27.6,"fare_amount":155.6,"tip_amount":39.53,"total_amount":199.38,"pickup_hour":6,"payment_type":1}'
-
-curl --fail --silent --show-error http://127.0.0.1:8000/rag/retriever \
-  -H 'Content-Type: application/json' \
-  -d '{"query":"Que représente trip_distance ?"}'
-```
-
-| Endpoint | Response |
+| Endpoint | Contract |
 |---|---|
-| `POST /predictions/` | `prediction` (`-1` for an outlier, `1` for an inlier), `is_anomaly`, and `anomaly_score`. Lower scores indicate more unusual trips. |
-| `POST /rag/retriever` | Up to three ranked passages, each with `content` and the `source` filename. |
+| `POST /agent/investigate` | Accepts a question and optional complete or partial structured trip. Returns a report with ID, status, model prediction/score if computed, screening hits, findings, evidence, citations, next action, limitations, missing fields and tool telemetry. |
+| `POST /predictions/` | Accepts a complete trip. Returns `prediction`, `is_anomaly` and `anomaly_score`. |
+| `POST /rag/retriever` | Accepts `{"query":"What does trip_distance measure?"}`. Returns the reference retrieval results as `content` and `source`. |
 
-In the recorded run, this trip scored approximately `-0.0832` and was flagged for review. The French question retrieved three passages, with `yellow_taxi_data_dictionary.pdf` as the first source.
+`completed`, `needs_information` and `insufficient_evidence` are HTTP 200.
+Input validation returns 422. Technical errors use a structured report with
+`status: "error"` and an `error_code`. See [the error mapping](docs/LLMOPS.md).
 
-Try both endpoints in the [interactive API docs](http://127.0.0.1:8000/docs).
-
-## Architecture
+## Agent architecture
 
 ```mermaid
-flowchart LR
-    A[NYC TLC Parquet] --> B[Clean, split by date, and encode trips]
-    B --> C[Train and evaluate Isolation Forest]
-    C --> D[(Model and feature metadata)]
-    C --> E[Metrics and review cases]
-    F[TLC PDFs and project notes] --> G[Chunk documents and embed with multilingual MiniLM]
-    G --> H[(ChromaDB collection)]
-    D --> I[FastAPI prediction endpoint]
-    H --> J[FastAPI passage retrieval endpoint]
+flowchart TD
+    API[FastAPI request validation] --> P[LangGraph planner]
+    P -->|Tool chosen| T[ToolNode and call guard]
+    T --> ML[Isolation Forest inference]
+    T --> R[Deterministic screening rules]
+    T --> K[Chroma MMR retrieval]
+    ML --> O[Record observations]
+    R --> O
+    K --> O
+    O -->|Budget available| P
+    O -->|Budget reached| W[Structured report writer]
+    P -->|No tool requested| W
+    P -->|Provider or protocol error| E[Structured technical error]
+    W --> V[Resolve passage IDs and attach deterministic outputs]
+    V --> F[Investigation response]
+    V -->|Invalid draft or citation| E
 ```
 
-The training pipeline uses PyArrow, Pandas, NumPy, and scikit-learn. Training and inference share a one-hot encoder for payment codes 0 through 6 and align columns to the saved model schema. The retrieval pipeline uses LangChain, Sentence Transformers, and ChromaDB. The knowledge base contains the TLC data dictionary and user guide, along with project notes on payment codes, fare fields, and exploratory screening rules. [Knowledge corpus](knowledge/)
+| Tool | Purpose |
+|---|---|
+| `score_transaction` | Scores the six validated trip fields through the same feature alignment and Isolation Forest inference as the prediction route. The decision function score is lower for more unusual trips. |
+| `check_business_rules` | Checks negative total, zero distance and total above $200. The same predicates drive the training comparison. Hits record the field and value. These are FareAudit screening rules. |
+| `retrieve_knowledge` | Searches indexed TLC PDFs and project notes in English or French. Returns passage text and ID, filename, and a one-based PDF page where available. |
+
+The provider can choose a different tool at each turn, reformulate a search
+after inspecting evidence, or stop. Scoring and screening tools receive the
+validated transaction through graph context. The writer returns only a
+restricted draft. Server code attaches numeric results and resolves citations
+against retrieved passages. The graph records actions and observations for
+the current request. See [design and trade-offs](docs/AGENT_ARCHITECTURE.md).
+
+## Evaluation
+
+```bash
+python -m pytest tests/ -q
+python -m Eval.run_agent_eval --help
+```
+
+The standard tests run with a deterministic fake LLM. They verify graph
+transitions, tool contracts, the API and failure handling. They do not measure
+the accuracy of a live provider.
+
+The [evaluation protocol](Eval/rag_evaluation.md) documents the scenario
+splits, metrics, export format and paired classical RAG comparison. The
+classical baseline retrieves once and uses the same model, corpus and
+reference retrieval settings. It is a useful candidate for direct lookup
+questions. The agent can help when a lookup needs reformulation or an
+investigation needs transaction evidence, at the potential cost of additional
+calls. No live agent-vs-baseline scores were measured during this change.
 
 ## Anomaly detection results
 
@@ -126,29 +184,44 @@ Run the similarity and five-result MMR comparisons after indexing:
 python evaluate_retriever.py
 ```
 
-## Testing and delivery
+## Docker and CI
 
 ```bash
-python -m pytest tests/ -q
+docker build -t fareaudit:local .
+bash scripts/smoke_container.sh fareaudit:local
+docker run --rm -p 127.0.0.1:8000:8000 --env-file .env \
+  --mount "type=bind,src=$PWD/models/isolation_forest.joblib,dst=/app/models/isolation_forest.joblib,readonly" \
+  --mount type=volume,src=fareaudit-hf-cache,dst=/app/.cache/huggingface \
+  fareaudit:local
 ```
 
-The tests cover request and prediction schemas, shared payment encoding, and compatibility with older feature lists. GitHub Actions runs pytest on pushes and pull requests. Successful pushes to `main` also build and publish a Docker image to GHCR, tagged with `latest` and the commit SHA. [CI workflow](.github/workflows/ci.yml)
+The image includes the corpus and Chroma snapshot and runs as UID/GID 10001.
+Mount an alternate index directory at `/app/chroma_db` with that user's read and
+write permissions if needed. Chroma's persistence layer needs write access.
+The model is mounted separately. The smoke test uses a synthetic fitted
+artifact and does not need a provider key. CI runs lint and tests, then builds
+and smoke-tests the image. Pushes to `main` publish the tested image to GHCR
+with the commit SHA and `latest` tags. [CI workflow](.github/workflows/ci.yml)
 
-For a runnable container, the image needs the document dependencies from the quickstart and the trained artifact at `/app/models/isolation_forest.joblib`. The current Dockerfile installs from `requirements.txt`, and a clean CI checkout relies on an externally supplied model. The local quickstart covers the full pipeline. [Dockerfile](Dockerfile)
+## Limits and next experiments
+
+- The Isolation Forest represents a January 2025 population. Measure drift
+  on later months and use reviewed labels before reporting fraud precision
+  or recall. The decision score does not identify a causal feature.
+- Passage ID validation proves provenance to the retrieved corpus. Claim
+  entailment, relevance and resistance to adversarial text require evaluation.
+- The corpus is a snapshot of reference documents. Reviewers should verify
+  current rules before applying a regulatory interpretation.
+- Production deployment would need API access control, ingress rate limits,
+  capacity testing and a policy for sending authorized data to the LLM.
 
 ## Repository map
 
 | Path | Purpose |
 |---|---|
-| `scripts/train_model.py` | Train the model and write the evaluation reports |
-| `src/fareaudit/` | Data preparation, feature encoding, inference, retrieval, and API routes |
-| `main.py` | FastAPI application entry point |
-| `scripts/index_knowledge.py` and `knowledge/` | Indexing entry point and reference corpus |
-| `evaluate_retriever.py` | Run and compare the retrieval configurations |
-| `tests/` | Automated schema and inference tests |
-
-## Next steps
-
-1. Review alert samples and check how the model and rule coverage behave on a later month.
-2. Evaluate retrieval on held-out questions and measure query latency.
-3. Explore generating answers with citations and abstaining when the retrieved passages provide insufficient evidence.
+| `main.py`, `src/fareaudit/routers/` | FastAPI entry point and routes |
+| `src/fareaudit/agent/` | Graph, provider adapter, prompt, report assembly and observability |
+| `src/fareaudit/services/` | Shared scoring, screening and document retrieval |
+| `scripts/train_model.py`, `scripts/index_knowledge.py` | Artifact generation |
+| `evaluate_retriever.py`, `Eval/` | Historical retrieval benchmark and new investigation evaluator |
+| `docs/LLMOPS.md`, `docs/AGENT_ARCHITECTURE.md` | Runtime controls and design rationale |

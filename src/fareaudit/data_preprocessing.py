@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 from .config import PAYMENT_LABELS
+from .services.business_rules import screening_flags
 
 def prepare_data(df):
     data = df.copy()
@@ -67,28 +68,8 @@ def prepare_data(df):
         data["tpep_pickup_datetime"].dt.hour
     )
 
-    # Règles exploratoires
-    data["negative_total"] = (
-        data["total_amount"] < 0
-    )
-
-    data["zero_distance"] = (
-        data["trip_distance"] == 0
-    )
-
-    data["high_amount"] = (
-        data["total_amount"] > 200
-    )
-
-    # Au moins une règle déclenchée
-    flags = [
-        "negative_total",
-        "zero_distance",
-        "high_amount"
-    ]
-
-    data["anomaly_rules"] = (
-        data[flags].any(axis=1)
-    )
+    flags = screening_flags(data)
+    data[flags.columns] = flags
+    data["anomaly_rules"] = flags.any(axis=1)
 
     return data

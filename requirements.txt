@@ -1,12 +1,28 @@
-fastapi
-uvicorn
-pandas
-numpy
-scikit-learn
-pytest
-httpx
-pyarrow
-langchain-core
-langchain-chroma
-langchain-huggingface
-langchain-text-splitters
+# Python 3.11. The model artifact was serialized with scikit-learn 1.9.1.
+fastapi==0.162.4
+httpx==0.28.1
+joblib==1.6.0
+numpy==2.4.6
+pandas==3.1.1
+pydantic==2.14.3
+python-dotenv==1.2.4
+scikit-learn==1.9.1
+uvicorn==0.54.0
+
+# Retrieval stack used with the committed Chroma snapshot.
+chromadb==1.5.9
+langchain-chroma==1.1.0
+langchain-core==1.8.0
+langchain-huggingface==1.2.3
+langchain-text-splitters==1.1.3
+pypdf==7.1.1
+sentence-transformers==6.3.0
+torch==2.15.0
+transformers==5.22.2
+
+# Agent runtime.
+langchain-openai==1.8.0
+langgraph==1.2.20
+langgraph-prebuilt==1.1.1
+langsmith==0.14.17
+openai==3.61.0

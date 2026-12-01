@@ -1,4 +1,5 @@
 from functools import lru_cache
+from threading import Lock
 from typing import Any
 
 import joblib
@@ -7,6 +8,8 @@ import pandas as pd
 from .config import MODEL_PATH
 from .features import align_trip_features
 from .schemas import TripInput
+
+_model_load_lock = Lock()
 
 
 @lru_cache(maxsize=1)
@@ -33,7 +36,8 @@ def prepare_trip_features(
 def predict_trip(trip: TripInput) -> dict:
     """Prédit si une course est anormale."""
 
-    donnees_modele = load_model()
+    with _model_load_lock:
+        donnees_modele = load_model()
 
     model = donnees_modele["model"]
     feature_columns = donnees_modele["feature_columns"]
